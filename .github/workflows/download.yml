@@ -1,0 +1,16 @@
+name: Tai nhac NCS
+on:
+  workflow_dispatch:
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python3 download.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ncs-mp3-128k
+          path: music/
+          compression-level: 0
