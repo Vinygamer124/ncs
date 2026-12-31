@@ -16,10 +16,13 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
     private var url by mutableStateOf("")
+    private var heights by mutableStateOf(listOf<Int>())
+    private var heightsUrl by mutableStateOf("")
 
     private fun read(i: Intent?) {
         i?.getStringExtra(Intent.EXTRA_TEXT)?.let { t -> Regex("https?://\\S+").find(t)?.let { url = it.value } }
@@ -40,22 +43,40 @@ class MainActivity : ComponentActivity() {
                 if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
             } else if (dark) darkColorScheme() else lightColorScheme()
             val clip = LocalClipboardManager.current
-            var format by remember { mutableStateOf("720") }
+            var format by remember { mutableStateOf("best") }
             MaterialTheme(colors) {
                 Scaffold(topBar = { TopAppBar(title = { Text("YT Downloader") }) }) { pad ->
                     Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
                         OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Dán link YouTube") }, singleLine = true,
                             trailingIcon = { TextButton({ url = clip.getText()?.text ?: "" }) { Text("Dán") } })
+                        OutlinedButton({
+                            val link = url.trim()
+                            val app = applicationContext
+                            format = "best"
+                            State.busy = true; State.cancelled = false; State.progress = 0f; State.message = "Đang đọc chất lượng..."
+                            thread {
+                                try {
+                                    State.init(app)
+                                    val r = YoutubeDLRequest(link)
+                                    r.addOption("--no-playlist")
+                                    val list = YoutubeDL.getInstance().getInfo(r).formats.orEmpty()
+                                        .map { it.height }.filter { it >= 144 }.distinct().sortedDescending()
+                                    heights = list; heightsUrl = link
+                                    State.message = if (list.isEmpty()) "Không thấy chất lượng nào" else "Chọn chất lượng rồi bấm Tải xuống"
+                                } catch (e: Exception) { State.message = "Lỗi: ${e.message?.takeLast(300)}" }
+                                State.busy = false
+                            }
+                        }, enabled = !State.busy && url.trim().startsWith("http")) { Text("Xem chất lượng") }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("360" to "MP4 360p", "720" to "MP4 720p", "1080" to "MP4 1080p", "mp3" to "MP3", "m4a" to "M4A").forEach { (k, label) ->
+                            ((if (heightsUrl == url.trim()) heights else emptyList()).map { "$it" to "MP4 ${it}p" } + listOf("best" to "Cao nhất", "mp3" to "MP3", "m4a" to "M4A")).forEach { (k, label) ->
                                 FilterChip(format == k, { format = k }, { Text(label) })
                             }
                         }
                         Button({
-                            State.busy = true; State.cancelled = false; State.progress = 0f; State.message = "Đang chuẩn bị..."
+                            State.busy = true; State.cancelled = false; State.progress = 0f; State.message = "Đang tải..."
                             startForegroundService(Intent(ctx, DownloadService::class.java).putExtra("url", url.trim()).putExtra("format", format))
                         }, Modifier.fillMaxWidth(), enabled = !State.busy && url.trim().startsWith("http")) { Text("Tải xuống") }
-                        if (State.busy) {
+                        if (State.busy && State.message.startsWith("Đang tải")) {
                             LinearProgressIndicator(progress = { State.progress }, modifier = Modifier.fillMaxWidth())
                             OutlinedButton({ State.cancelled = true; YoutubeDL.getInstance().destroyProcessById("job") }) { Text("Hủy") }
                         }

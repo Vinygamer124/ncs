@@ -6,6 +6,7 @@ import android.os.*
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.compose.runtime.*
+import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -21,6 +22,7 @@ object State {
     @Synchronized fun init(c: Context) {
         YoutubeDL.getInstance().init(c)
         FFmpeg.getInstance().init(c)
+        Aria2c.getInstance().init(c)
     }
 }
 
@@ -42,12 +44,17 @@ class DownloadService : Service() {
                 State.init(applicationContext)
                 val r = YoutubeDLRequest(url)
                 r.addOption("--no-playlist")
+                r.addOption("--downloader", "libaria2c.so")
+                r.addOption("--external-downloader-args", "aria2c:\"-x 8 -s 8 -k 1M --summary-interval=1\"")
+                r.addOption("--concurrent-fragments", "4")
                 r.addOption("-o", "${dir.path}/%(title).80B.%(ext)s")
                 when (format) {
                     "mp3" -> { r.addOption("-x"); r.addOption("--audio-format", "mp3"); r.addOption("--audio-quality", "0") }
                     "m4a" -> { r.addOption("-f", "ba[ext=m4a]/ba"); r.addOption("-x"); r.addOption("--audio-format", "m4a") }
                     else -> {
-                        r.addOption("-f", "bv*[height<=$format][ext=mp4]+ba[ext=m4a]/b[height<=$format]/bv*[height<=$format]+ba")
+                        val h = if (format == "best") "" else "[height=$format]"
+                        r.addOption("-f", "bv*$h+ba/b$h")
+                        r.addOption("-S", "res,vcodec:h264,acodec:m4a")
                         r.addOption("--merge-output-format", "mp4")
                     }
                 }
