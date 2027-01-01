@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -43,6 +44,8 @@ class MainActivity : ComponentActivity() {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
     } catch (e: Exception) { null }
 
+    private fun isPlaylist(u: String) = listOf("list=", "/playlist", "/sets/").any { it in u }
+
     private fun read(i: Intent?) {
         i?.getStringExtra(Intent.EXTRA_TEXT)?.let { t -> Regex("https?://\\S+").find(t)?.let { url = it.value; previews = emptyList() } }
     }
@@ -63,6 +66,7 @@ class MainActivity : ComponentActivity() {
             } else if (dark) darkColorScheme() else lightColorScheme()
             val clip = LocalClipboardManager.current
             var format by remember { mutableStateOf("best") }
+            var playlist by remember(url.trim()) { mutableStateOf(isPlaylist(url)) }
             MaterialTheme(colors) {
                 Scaffold(topBar = { TopAppBar(title = { Text("YT Downloader") }) }) { pad ->
                     Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
@@ -79,6 +83,8 @@ class MainActivity : ComponentActivity() {
                                     try {
                                         val r = YoutubeDLRequest(link)
                                         r.addOption("--no-playlist")
+                                        // link playlist: xem trước bằng video đầu tiên
+                                        if (isPlaylist(link)) r.addOption("--playlist-items", "1")
                                         val info = YoutubeDL.getInstance().getInfo(r)
                                         heights = info.formats.orEmpty().map { it.height }.filter { it >= 144 }.distinct().sortedDescending()
                                         heightsUrl = link
@@ -100,14 +106,18 @@ class MainActivity : ComponentActivity() {
                         previews.forEach {
                             Image(it.asImageBitmap(), "Xem trước", Modifier.fillMaxWidth().heightIn(max = 240.dp), contentScale = ContentScale.Fit)
                         }
+                        if (isPlaylist(url)) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(playlist, { playlist = it }, enabled = !State.busy)
+                            Text("Tải cả playlist")
+                        }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ((if (heightsUrl == url.trim()) heights else emptyList()).map { "$it" to "MP4 ${it}p" } + listOf("best" to "Cao nhất", "mp3" to "MP3", "m4a" to "M4A", "img" to "Ảnh / Live Photo")).forEach { (k, label) ->
+                            ((if (heightsUrl == url.trim()) heights else if (playlist) listOf(1080, 720, 480, 360) else emptyList()).map { "$it" to "MP4 ${it}p" } + listOf("best" to "Cao nhất", "mp3" to "MP3", "m4a" to "M4A", "img" to "Ảnh / Live Photo")).forEach { (k, label) ->
                                 FilterChip(format == k, { format = k }, { Text(label) })
                             }
                         }
                         Button({
                             State.busy = true; State.cancelled = false; State.progress = 0f; State.message = "Đang tải..."
-                            startForegroundService(Intent(ctx, DownloadService::class.java).putExtra("url", url.trim()).putExtra("format", format))
+                            startForegroundService(Intent(ctx, DownloadService::class.java).putExtra("url", url.trim()).putExtra("format", format).putExtra("playlist", playlist))
                         }, Modifier.fillMaxWidth(), enabled = !State.busy && url.trim().startsWith("http")) { Text("Tải xuống") }
                         if (State.busy && State.message.startsWith("Đang tải")) {
                             LinearProgressIndicator(progress = { State.progress }, modifier = Modifier.fillMaxWidth())

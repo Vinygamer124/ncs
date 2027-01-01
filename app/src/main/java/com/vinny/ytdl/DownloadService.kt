@@ -57,47 +57,96 @@ class DownloadService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Đang tải").setProgress(100, p, false).setOnlyAlertOnce(true).build()
         startForeground(1, note(0))
+        val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ytdl:download")
+        wake.acquire(6 * 60 * 60 * 1000L)
         thread {
             val dir = File(cacheDir, "job").apply { deleteRecursively(); mkdirs() }
             try {
                 State.init(applicationContext)
-                if (format == "img") gallery(url, dir) else {
-                val r = YoutubeDLRequest(url)
-                r.addOption("--no-playlist")
-                r.addOption("--downloader", "libaria2c.so")
-                r.addOption("--external-downloader-args", "aria2c:\"-x 8 -s 8 -k 1M --summary-interval=1\"")
-                r.addOption("--concurrent-fragments", "4")
-                r.addOption("-o", "${dir.path}/%(title).80B.%(ext)s")
-                when (format) {
-                    "mp3" -> { r.addOption("-x"); r.addOption("--audio-format", "mp3"); r.addOption("--audio-quality", "0") }
-                    "m4a" -> { r.addOption("-f", "ba[ext=m4a]/ba"); r.addOption("-x"); r.addOption("--audio-format", "m4a") }
-                    else -> {
-                        val h = if (format == "best") "" else "[height=$format]"
-                        r.addOption("-f", "bv*$h+ba/b$h")
-                        r.addOption("-S", "res,vcodec:h264,acodec:m4a")
-                        r.addOption("--merge-output-format", "mp4")
+                var failed = 0
+                var total = 1
+                if (format == "img") {
+                    gallery(url, dir)
+                    saveAll(dir)
+                } else if (intent.getBooleanExtra("playlist", false)) {
+                    State.message = "Đang tải danh sách playlist..."
+                    val list = YoutubeDLRequest(url)
+                    list.addOption("--yes-playlist")
+                    list.addOption("--flat-playlist")
+                    list.addOption("--ignore-errors")
+                    list.addOption("--print", "url")
+                    val links = YoutubeDL.getInstance().execute(list, "job", null).out.lines()
+                        .map { it.trim() }.filter { it.startsWith("http") }
+                    if (links.isEmpty()) error("Playlist trống hoặc không đọc được")
+                    total = links.size
+                    var lastError: Exception? = null
+                    // tải và lưu từng video, video lỗi thì bỏ qua
+                    for ((i, link) in links.withIndex()) {
+                        if (State.cancelled) error("cancel")
+                        dir.deleteRecursively(); dir.mkdirs()
+                        try {
+                            download(link, format, dir, "%03d - ".format(i + 1), true, "Đang tải ${i + 1}/$total", nm, ::note)
+                            saveAll(dir)
+                        } catch (e: Exception) {
+                            if (State.cancelled) error("cancel")
+                            failed++; lastError = e
+                        }
                     }
+                    if (failed == total) throw lastError!!
+                } else {
+                    download(url, format, dir, "", false, "Đang tải", nm, ::note)
+                    saveAll(dir)
                 }
-                if (State.cancelled) error("cancel")
-                YoutubeDL.getInstance().execute(r, "job") { p, _, _ ->
-                    if (p >= 0) { State.progress = p / 100f; State.message = "Đang tải ${p.toInt()}%"; nm.notify(1, note(p.toInt())) }
-                }
-                }
-                if (State.cancelled) error("cancel")
-                val files = dir.walk().filter { it.isFile }.toList()
-                if (files.isEmpty()) error("Không tạo được file")
-                files.forEach(::save)
-                State.message = "Xong! Đã lưu vào Download/YTDownloader"
+                State.message = if (total > 1) "Xong! Đã lưu ${total - failed}/$total video vào Download/YTDownloader"
+                    else "Xong! Đã lưu vào Download/YTDownloader"
             } catch (e: Exception) {
                 State.message = if (State.cancelled) "Đã hủy" else "Lỗi: ${e.message?.takeLast(300)}"
             } finally {
                 dir.deleteRecursively()
+                if (wake.isHeld) wake.release()
                 State.busy = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun download(url: String, format: String, dir: File, prefix: String, playlist: Boolean,
+                         label: String, nm: NotificationManager, note: (Int) -> Notification) {
+        State.progress = 0f
+        State.message = label
+        val r = YoutubeDLRequest(url)
+        r.addOption("--no-playlist")
+        r.addOption("--downloader", "libaria2c.so")
+        r.addOption("--external-downloader-args", "aria2c:\"-x 8 -s 8 -k 1M --summary-interval=1\"")
+        r.addOption("--concurrent-fragments", "4")
+        r.addOption("-o", "${dir.path}/$prefix%(title).80B.%(ext)s")
+        when (format) {
+            "mp3" -> { r.addOption("-x"); r.addOption("--audio-format", "mp3"); r.addOption("--audio-quality", "0") }
+            "m4a" -> { r.addOption("-f", "ba[ext=m4a]/ba"); r.addOption("-x"); r.addOption("--audio-format", "m4a") }
+            else -> {
+                // playlist: video không có đúng độ phân giải thì lấy mức thấp hơn gần nhất
+                val f = when {
+                    format == "best" -> "bv*+ba/b"
+                    playlist -> "bv*[height<=$format]+ba/b[height<=$format]/bv*+ba/b"
+                    else -> "bv*[height=$format]+ba/b[height=$format]"
+                }
+                r.addOption("-f", f)
+                r.addOption("-S", "res,vcodec:h264,acodec:m4a")
+                r.addOption("--merge-output-format", "mp4")
+            }
+        }
+        if (State.cancelled) error("cancel")
+        YoutubeDL.getInstance().execute(r, "job") { p, _, _ ->
+            if (p >= 0) { State.progress = p / 100f; State.message = "$label: ${p.toInt()}%"; nm.notify(1, note(p.toInt())) }
+        }
+    }
+
+    private fun saveAll(dir: File) {
+        val files = dir.walk().filter { it.isFile }.toList()
+        if (files.isEmpty()) error("Không tạo được file")
+        files.forEach(::save)
     }
 
     private fun gallery(url: String, dir: File) {
