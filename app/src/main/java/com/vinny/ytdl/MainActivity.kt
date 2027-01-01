@@ -1,6 +1,12 @@
 package com.vinny.ytdl
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import java.net.URL
 import android.os.*
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,9 +29,20 @@ class MainActivity : ComponentActivity() {
     private var url by mutableStateOf("")
     private var heights by mutableStateOf(listOf<Int>())
     private var heightsUrl by mutableStateOf("")
+    private var previews by mutableStateOf(listOf<Bitmap>())
+
+    private fun loadImage(link: String): Bitmap? = try {
+        val c = URL(link).openConnection().apply { connectTimeout = 10000; readTimeout = 10000 }
+        val bytes = c.getInputStream().use { it.readBytes() }
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        var sample = 1
+        while (maxOf(o.outWidth, o.outHeight) / sample > 1280) sample *= 2
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    } catch (e: Exception) { null }
 
     private fun read(i: Intent?) {
-        i?.getStringExtra(Intent.EXTRA_TEXT)?.let { t -> Regex("https?://\\S+").find(t)?.let { url = it.value } }
+        i?.getStringExtra(Intent.EXTRA_TEXT)?.let { t -> Regex("https?://\\S+").find(t)?.let { url = it.value; previews = emptyList() } }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); read(intent) }
@@ -47,26 +64,40 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colors) {
                 Scaffold(topBar = { TopAppBar(title = { Text("YT Downloader") }) }) { pad ->
                     Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Dán link video hoặc ảnh") }, singleLine = true,
-                            trailingIcon = { TextButton({ url = clip.getText()?.text ?: "" }) { Text("Dán") } })
+                        OutlinedTextField(url, { url = it; previews = emptyList() }, Modifier.fillMaxWidth(), label = { Text("Dán link video hoặc ảnh") }, singleLine = true,
+                            trailingIcon = { TextButton({ url = clip.getText()?.text ?: ""; previews = emptyList() }) { Text("Dán") } })
                         OutlinedButton({
                             val link = url.trim()
                             val app = applicationContext
-                            format = "best"
-                            State.busy = true; State.cancelled = false; State.progress = 0f; State.message = "Đang đọc chất lượng..."
+                            format = "best"; previews = emptyList()
+                            State.busy = true; State.cancelled = false; State.progress = 0f; State.message = "Đang lấy thông tin..."
                             thread {
                                 try {
                                     State.init(app)
-                                    val r = YoutubeDLRequest(link)
-                                    r.addOption("--no-playlist")
-                                    val list = YoutubeDL.getInstance().getInfo(r).formats.orEmpty()
-                                        .map { it.height }.filter { it >= 144 }.distinct().sortedDescending()
-                                    heights = list; heightsUrl = link
-                                    State.message = if (list.isEmpty()) "Không thấy chất lượng nào" else "Chọn chất lượng rồi bấm Tải xuống"
+                                    try {
+                                        val r = YoutubeDLRequest(link)
+                                        r.addOption("--no-playlist")
+                                        val info = YoutubeDL.getInstance().getInfo(r)
+                                        heights = info.formats.orEmpty().map { it.height }.filter { it >= 144 }.distinct().sortedDescending()
+                                        heightsUrl = link
+                                        previews = listOfNotNull(info.thumbnail?.let(::loadImage))
+                                    } catch (e: Exception) {
+                                        // bài chỉ có ảnh: lấy link ảnh bằng gallery-dl
+                                        val p = State.galleryProcess(app, "-g", "--range", "1-6", link)
+                                        val links = p.inputStream.bufferedReader().readLines().filter { it.startsWith("http") }
+                                        p.waitFor()
+                                        previews = links.take(6).mapNotNull(::loadImage)
+                                        if (previews.isEmpty()) throw e
+                                        format = "img"
+                                    }
+                                    State.message = if (previews.isEmpty()) "Không có ảnh xem trước" else "Chọn định dạng rồi bấm Tải xuống"
                                 } catch (e: Exception) { State.message = "Lỗi: ${e.message?.takeLast(300)}" }
                                 State.busy = false
                             }
-                        }, enabled = !State.busy && url.trim().startsWith("http")) { Text("Xem chất lượng") }
+                        }, enabled = !State.busy && url.trim().startsWith("http")) { Text("Xem trước") }
+                        previews.forEach {
+                            Image(it.asImageBitmap(), "Xem trước", Modifier.fillMaxWidth().heightIn(max = 240.dp), contentScale = ContentScale.Fit)
+                        }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ((if (heightsUrl == url.trim()) heights else emptyList()).map { "$it" to "MP4 ${it}p" } + listOf("best" to "Cao nhất", "mp3" to "MP3", "m4a" to "M4A", "img" to "Ảnh / Live Photo")).forEach { (k, label) ->
                                 FilterChip(format == k, { format = k }, { Text(label) })

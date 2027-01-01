@@ -18,7 +18,24 @@ object State {
     var progress by mutableStateOf(0f)
     var message by mutableStateOf("")
     @Volatile var cancelled = false
-    @Volatile var gallery: Process? = null
+    @Volatile var gallery: java.lang.Process? = null
+
+    fun galleryProcess(c: Context, vararg args: String): java.lang.Process {
+        val zip = File(c.filesDir, "gallery.zip")
+        c.assets.open("gallery.zip").use { i -> zip.outputStream().use { i.copyTo(it) } }
+        // dùng lại Python đi kèm youtubedl-android
+        val usr = File(c.noBackupFilesDir, "youtubedl-android/packages/python/usr")
+        val pb = ProcessBuilder(listOf(File(c.applicationInfo.nativeLibraryDir, "libpython.so").path, "-m", "gallery_dl") + args)
+            .redirectErrorStream(true)
+        pb.environment().apply {
+            put("LD_LIBRARY_PATH", "${usr.path}/lib")
+            put("PYTHONHOME", usr.path)
+            put("PYTHONPATH", zip.path)
+            put("SSL_CERT_FILE", "${usr.path}/etc/tls/cert.pem")
+            put("HOME", c.cacheDir.path)
+        }
+        return pb.start()
+    }
 
     @Synchronized fun init(c: Context) {
         YoutubeDL.getInstance().init(c)
@@ -83,21 +100,8 @@ class DownloadService : Service() {
     }
 
     private fun gallery(url: String, dir: File) {
-        val zip = File(filesDir, "gallery.zip")
-        assets.open("gallery.zip").use { i -> zip.outputStream().use { i.copyTo(it) } }
-        // dùng lại Python đi kèm youtubedl-android
-        val usr = File(noBackupFilesDir, "youtubedl-android/packages/python/usr")
-        val pb = ProcessBuilder(File(applicationInfo.nativeLibraryDir, "libpython.so").path,
-            "-m", "gallery_dl", "-D", dir.path, url).redirectErrorStream(true)
-        pb.environment().apply {
-            put("LD_LIBRARY_PATH", "${usr.path}/lib")
-            put("PYTHONHOME", usr.path)
-            put("PYTHONPATH", zip.path)
-            put("SSL_CERT_FILE", "${usr.path}/etc/tls/cert.pem")
-            put("HOME", cacheDir.path)
-        }
         State.message = "Đang tải ảnh..."
-        val p = pb.start()
+        val p = State.galleryProcess(this, "-D", dir.path, url)
         State.gallery = p
         val log = StringBuilder()
         p.inputStream.bufferedReader().forEachLine { log.appendLine(it) }
