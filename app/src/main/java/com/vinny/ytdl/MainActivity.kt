@@ -121,7 +121,7 @@ class MainActivity : ComponentActivity() {
                             thread {
                                 State.message = try {
                                     State.init(app)
-                                    val p = State.galleryProcess(app, "-j", link)
+                                    val p = State.galleryProcess(app, "-J", link)
                                     val data = p.inputStream.use { it.readBytes() }
                                     p.waitFor()
                                     val v = ContentValues().apply {
