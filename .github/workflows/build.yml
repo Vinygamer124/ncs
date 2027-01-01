@@ -9,6 +9,11 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
+      - name: Đóng gói gallery-dl
+        run: |
+          pip install --target gdl --only-binary=:all: --platform any --implementation py --python-version 3.8 gallery-dl
+          mkdir -p app/src/main/assets
+          cd gdl && zip -qr ../app/src/main/assets/gallery.zip .
       - run: gradle :app:assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with: { name: YTDownloader-apk, path: app/build/outputs/apk/release/*.apk }

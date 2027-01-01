@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colors) {
                 Scaffold(topBar = { TopAppBar(title = { Text("YT Downloader") }) }) { pad ->
                     Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Dán link YouTube") }, singleLine = true,
+                        OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Dán link video hoặc ảnh") }, singleLine = true,
                             trailingIcon = { TextButton({ url = clip.getText()?.text ?: "" }) { Text("Dán") } })
                         OutlinedButton({
                             val link = url.trim()
@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }, enabled = !State.busy && url.trim().startsWith("http")) { Text("Xem chất lượng") }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ((if (heightsUrl == url.trim()) heights else emptyList()).map { "$it" to "MP4 ${it}p" } + listOf("best" to "Cao nhất", "mp3" to "MP3", "m4a" to "M4A")).forEach { (k, label) ->
+                            ((if (heightsUrl == url.trim()) heights else emptyList()).map { "$it" to "MP4 ${it}p" } + listOf("best" to "Cao nhất", "mp3" to "MP3", "m4a" to "M4A", "img" to "Ảnh / Live Photo")).forEach { (k, label) ->
                                 FilterChip(format == k, { format = k }, { Text(label) })
                             }
                         }
@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
                         }, Modifier.fillMaxWidth(), enabled = !State.busy && url.trim().startsWith("http")) { Text("Tải xuống") }
                         if (State.busy && State.message.startsWith("Đang tải")) {
                             LinearProgressIndicator(progress = { State.progress }, modifier = Modifier.fillMaxWidth())
-                            OutlinedButton({ State.cancelled = true; YoutubeDL.getInstance().destroyProcessById("job") }) { Text("Hủy") }
+                            OutlinedButton({ State.cancelled = true; YoutubeDL.getInstance().destroyProcessById("job"); State.gallery?.destroy() }) { Text("Hủy") }
                         }
                         Text(State.message)
                         TextButton({

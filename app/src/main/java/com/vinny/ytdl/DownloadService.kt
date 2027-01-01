@@ -18,6 +18,7 @@ object State {
     var progress by mutableStateOf(0f)
     var message by mutableStateOf("")
     @Volatile var cancelled = false
+    @Volatile var gallery: Process? = null
 
     @Synchronized fun init(c: Context) {
         YoutubeDL.getInstance().init(c)
@@ -42,6 +43,7 @@ class DownloadService : Service() {
             val dir = File(cacheDir, "job").apply { deleteRecursively(); mkdirs() }
             try {
                 State.init(applicationContext)
+                if (format == "img") gallery(url, dir) else {
                 val r = YoutubeDLRequest(url)
                 r.addOption("--no-playlist")
                 r.addOption("--downloader", "libaria2c.so")
@@ -62,7 +64,9 @@ class DownloadService : Service() {
                 YoutubeDL.getInstance().execute(r, "job") { p, _, _ ->
                     if (p >= 0) { State.progress = p / 100f; State.message = "Đang tải ${p.toInt()}%"; nm.notify(1, note(p.toInt())) }
                 }
-                val files = dir.listFiles().orEmpty()
+                }
+                if (State.cancelled) error("cancel")
+                val files = dir.walk().filter { it.isFile }.toList()
                 if (files.isEmpty()) error("Không tạo được file")
                 files.forEach(::save)
                 State.message = "Xong! Đã lưu vào Download/YTDownloader"
@@ -76,6 +80,30 @@ class DownloadService : Service() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun gallery(url: String, dir: File) {
+        val zip = File(filesDir, "gallery.zip")
+        assets.open("gallery.zip").use { i -> zip.outputStream().use { i.copyTo(it) } }
+        // dùng lại Python đi kèm youtubedl-android
+        val usr = File(noBackupFilesDir, "youtubedl-android/packages/python/usr")
+        val pb = ProcessBuilder(File(applicationInfo.nativeLibraryDir, "libpython.so").path,
+            "-m", "gallery_dl", "-D", dir.path, url).redirectErrorStream(true)
+        pb.environment().apply {
+            put("LD_LIBRARY_PATH", "${usr.path}/lib")
+            put("PYTHONHOME", usr.path)
+            put("PYTHONPATH", zip.path)
+            put("SSL_CERT_FILE", "${usr.path}/etc/tls/cert.pem")
+            put("HOME", cacheDir.path)
+        }
+        State.message = "Đang tải ảnh..."
+        val p = pb.start()
+        State.gallery = p
+        val log = StringBuilder()
+        p.inputStream.bufferedReader().forEachLine { log.appendLine(it) }
+        val code = p.waitFor()
+        State.gallery = null
+        if (code != 0 && dir.walk().none { it.isFile }) error(log.toString())
     }
 
     private fun save(f: File) {
