@@ -1,6 +1,8 @@
 package com.vinny.ytdl
 
+import android.content.ContentValues
 import android.content.Intent
+import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -112,6 +114,28 @@ class MainActivity : ComponentActivity() {
                             OutlinedButton({ State.cancelled = true; YoutubeDL.getInstance().destroyProcessById("job"); State.gallery?.destroy() }) { Text("Hủy") }
                         }
                         Text(State.message)
+                        TextButton({
+                            val link = url.trim()
+                            val app = applicationContext
+                            State.busy = true; State.message = "Đang xuất dữ liệu..."
+                            thread {
+                                State.message = try {
+                                    State.init(app)
+                                    val p = State.galleryProcess(app, "-j", link)
+                                    val data = p.inputStream.use { it.readBytes() }
+                                    p.waitFor()
+                                    val v = ContentValues().apply {
+                                        put(MediaStore.Downloads.DISPLAY_NAME, "post-${System.currentTimeMillis()}.txt")
+                                        put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                                        put(MediaStore.Downloads.RELATIVE_PATH, "Download/YTDownloader")
+                                    }
+                                    val uri = app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
+                                    app.contentResolver.openOutputStream(uri)!!.use { it.write(data) }
+                                    "Đã lưu file post-….txt vào Download/YTDownloader"
+                                } catch (e: Exception) { "Lỗi: ${e.message}" }
+                                State.busy = false
+                            }
+                        }, enabled = !State.busy && url.trim().startsWith("http")) { Text("Xuất dữ liệu bài") }
                         TextButton({
                             State.busy = true; State.cancelled = false; State.progress = 0f; State.message = "Đang cập nhật yt-dlp..."
                             val app = applicationContext
