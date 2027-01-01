@@ -33,6 +33,7 @@ object State {
             put("PYTHONPATH", zip.path)
             put("SSL_CERT_FILE", "${usr.path}/etc/tls/cert.pem")
             put("HOME", c.cacheDir.path)
+            put("TMPDIR", File(c.cacheDir, "tmp").apply { mkdirs() }.path)
         }
         return pb.start()
     }
